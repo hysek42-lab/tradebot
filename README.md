@@ -125,6 +125,12 @@ nano /opt/tradebot/.env        # vlož klíče
 systemctl restart tradebot
 ```
 
+## Backtest
+
+Actions → **backtest** → Run workflow. Prožene strategie historickými daty
+(aktivní ~2 roky na denních datech, poklesovou ~60 dní na 5minutových),
+výsledek uloží do `results/backtest.md` a souhrn pošle na Telegram.
+
 ## Užitečné příkazy na serveru
 
 ```bash

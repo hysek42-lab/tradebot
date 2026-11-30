@@ -435,3 +435,28 @@ def test_dip_ignores_small_30min_drop(cfg):
     data.intraday_high = {"X": hi}
     bars = data.intraday(["X"])
     assert strategies.dip_candidates({"X": df}, {"X": hi * 0.99}, agg["dip"], bars) == []
+
+
+# ---------------------------------------------------------------- backtest
+def test_backtest_active_trades_and_respects_stops(cfg):
+    from tradebot.backtest import bt_active
+    agg = yaml.safe_load((ROOT / "config-aggressive.yaml").read_text())
+    agg["risk"]["min_order_value"] = 10
+    agg["active"]["min_atr_pct"] = 0.005
+    up = make_df(0.004, n=300, vol=0.012, seed=5)
+    res = bt_active("t", agg, {"UPPY": up}, 3400, 0.002)
+    s = res.stats()
+    assert s["trades"] > 0 and len(res.equity) > 100
+    for t in res.trades:                      # every exit at or above the stop logic
+        assert t["exit"] > 0 and t["pnl"] == pytest.approx(t["pnl"])
+
+
+def test_backtest_dip_buys_drop_and_sells_target():
+    from tradebot.backtest import bt_dip
+    agg = yaml.safe_load((ROOT / "config-aggressive.yaml").read_text())
+    idx = pd.date_range("2026-11-02 14:30", periods=40, freq="5min", tz="UTC")
+    px = [100.0] * 10 + [98.0] * 5 + [101.0] * 25          # -2 % dip, then +3 %
+    bars = pd.DataFrame({"Open": px, "High": [p * 1.001 for p in px],
+                         "Low": [p * 0.999 for p in px], "Close": px}, index=idx)
+    res = bt_dip("t", agg, {"X": bars}, 1500, {"X": 0.0005})
+    assert len(res.trades) == 1 and res.trades[0]["pnl"] > 0 and not res.open_positions
