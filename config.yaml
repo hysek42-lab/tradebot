@@ -87,6 +87,7 @@ report_time: "22:20"
 # Pravidla stanovená předem, souhrn kdykoli příkazem /test.
 papertest:
   enabled: true
+  label: "[TEST]"
   min_price: 1               # cena akcie v USD
   max_price: 5
   min_gain_pct: 0.10         # dnes aspoň +10 %
@@ -97,3 +98,20 @@ papertest:
   stop_loss_pct: 0.05        # prodej při −5 %
   spread_pct: 0.01           # odhad spreadu na každý nákup i prodej
   fx_pct: 0.0015             # konverze EUR/USD na každý nákup i prodej
+
+# Varianta B: stejné nákupy, jen cíl +12 %. Bez zpráv o jednotlivých obchodech,
+# výsledek v /test a v denním reportu.
+papertest_b:
+  enabled: true
+  label: "[TEST B]"
+  quiet: true
+  min_price: 1
+  max_price: 5
+  min_gain_pct: 0.10
+  min_volume: 1000000
+  max_positions: 3
+  position_eur: 300
+  take_profit_pct: 0.12      # prodej při +12 %
+  stop_loss_pct: 0.05
+  spread_pct: 0.01
+  fx_pct: 0.0015

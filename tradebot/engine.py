@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import strategies
-from .papertest import PaperTest
+from .papertest import PaperTest, variants as paper_variants
 from .risk import check_guards, round_down, size_active
 from .t212 import OrderUncertain, T212Error
 
@@ -148,7 +148,8 @@ class Engine:
             elif cmd == "/status":
                 self.tg.send(self.status_text())
             elif cmd in ("/test", "/papir"):
-                self.tg.send(PaperTest(self).summary())
+                self.tg.send("\n\n".join(pt.summary() for pt in paper_variants(self))
+                             or "Testy na papíře jsou vypnuté.")
 
     # ------------------------------------------------------------------ cycle
     def cycle(self) -> None:
@@ -179,10 +180,19 @@ class Engine:
         if not open_markets:
             return
         if "us" in open_markets:
-            try:  # forward paper test, never sends orders
-                PaperTest(self).run(self._now())
-            except Exception as e:
-                log.warning("papertest failed: %s", e)
+            # forward paper tests, never send orders; variants share one screener call
+            cache = {}
+
+            def screener(p, _c=cache):
+                if "r" not in _c:
+                    from .papertest import screen_gainers
+                    _c["r"] = screen_gainers(p)
+                return _c["r"]
+            for pt in paper_variants(self, screener):
+                try:
+                    pt.run(self._now())
+                except Exception as e:
+                    log.warning("papertest %s failed: %s", pt.section, e)
 
         if self.state.get("flatten_requested"):
             remaining = 0
@@ -568,7 +578,6 @@ class Engine:
         lines += [f"- {t['side']} {t['ticker']} {t['quantity']} @ {t['price']:.2f} ({t['reason']})"
                   for t in trades]
         text = "\n".join(lines) + "\n\n" + self.status_text()
-        pt = PaperTest(self)
-        if pt.enabled:
+        for pt in paper_variants(self):
             text += "\n\n" + pt.summary()
         self.tg.send(text)

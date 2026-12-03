@@ -516,3 +516,27 @@ def test_papertest_buys_gainers_and_exits_at_target_or_stop(cfg):
     pt.run(t0.replace(hour=12))
     assert "PENY" not in eng.state.get("paper_open", {})
     assert "Obchodů: 2" in pt.summary()
+
+
+def test_papertest_variants_are_independent(cfg):
+    from tradebot.papertest import variants
+    full = yaml.safe_load((ROOT / "config.yaml").read_text())
+    cfg["papertest"], cfg["papertest_b"] = full["papertest"], full["papertest_b"]
+    broker = FakeBroker()
+    broker.inst.append({"ticker": "PENY_US_EQ", "type": "STOCK", "currencyCode": "USD", "isin": "X1"})
+    data = FakeData({}, {"PENY": 2.0})
+    eng, tg = make_engine(cfg, broker, data)
+    g = [{"symbol": "PENY", "price": 2.0, "change_pct": 0.3, "volume": 5e6}]
+    vs = variants(eng, lambda p: g)
+    assert [v.section for v in vs] == ["papertest", "papertest_b"]
+    t0 = datetime(2026, 12, 3, 11, 0, tzinfo=NY)
+    for v in vs:
+        v.run(t0)
+    idx = pd.date_range(end=pd.Timestamp("2099-01-01", tz="UTC"), periods=2, freq="5min")
+    data.intraday = lambda syms: {"PENY": pd.DataFrame({"High": [2.0, 2.18], "Low": [1.99, 2.0],
+                                                        "Close": [2.0, 2.15]}, index=idx)}
+    for v in vs:
+        v.run(t0.replace(hour=11, minute=30))
+    assert len(eng.state.get("paper_trades")) == 1            # +9 % hits the +8 % target
+    assert eng.state.get("papertest_b_open")                   # but not +12 %, still open
+    assert not any("[TEST B]" in m for m in tg.sent)           # variant B is quiet

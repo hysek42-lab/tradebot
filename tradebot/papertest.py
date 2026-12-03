@@ -45,10 +45,17 @@ def screen_gainers(p: dict) -> list[dict]:
 
 
 class PaperTest:
-    def __init__(self, engine, screener=screen_gainers):
+    """One paper-test variant. `section` picks the config block, which also
+    prefixes its stored state, so several variants can run side by side."""
+
+    def __init__(self, engine, screener=screen_gainers, section="papertest"):
         self.e = engine
-        self.p = engine.cfg.get("papertest") or {}
+        self.section = section
+        self.p = engine.cfg.get(section) or {}
         self.screener = screener
+        self.k = "paper" if section == "papertest" else section
+        self.label = self.p.get("label", "[TEST]")
+        self.quiet = bool(self.p.get("quiet"))
 
     @property
     def enabled(self) -> bool:
@@ -58,7 +65,7 @@ class PaperTest:
         return self.p.get("spread_pct", 0.01) + self.p.get("fx_pct", 0.0015)
 
     def _open(self) -> dict:
-        return self.e.state.get("paper_open", {})
+        return self.e.state.get(f"{self.k}_open", {})
 
     def _close(self, sym: str, price: float, reason: str, now: float) -> None:
         open_ = self._open()
@@ -66,14 +73,15 @@ class PaperTest:
         c = self._cost()
         gross = pos["qty"] * (price - pos["entry"])
         net = pos["qty"] * (price * (1 - c) - pos["entry"] * (1 + c))
-        trades = self.e.state.get("paper_trades", [])
+        trades = self.e.state.get(f"{self.k}_trades", [])
         trades.append({"sym": sym, "entry": pos["entry"], "exit": price, "qty": pos["qty"],
                        "gross": gross, "net": net, "reason": reason,
                        "opened": pos["ts"], "closed": now})
-        self.e.state.set("paper_trades", trades[-1000:])
-        self.e.state.set("paper_open", open_)
-        self.e.tg.send(f"[TEST] prodal by {sym} @ {price:.3f} ({reason}), "
-                       f"{(price / pos['entry'] - 1):+.1%}, po nákladech {net:+.2f} €")
+        self.e.state.set(f"{self.k}_trades", trades[-1000:])
+        self.e.state.set(f"{self.k}_open", open_)
+        if not self.quiet:
+            self.e.tg.send(f"{self.label} prodal by {sym} @ {price:.3f} ({reason}), "
+                           f"{(price / pos['entry'] - 1):+.1%}, po nákladech {net:+.2f} €")
 
     def run(self, now_ny: datetime | None = None) -> None:
         if not self.enabled:
@@ -107,14 +115,14 @@ class PaperTest:
         if now_ny >= close_t or len(open_) >= self.p["max_positions"]:
             return
         today = now_ny.date().isoformat()
-        seen = self.e.state.get("paper_seen", {})
+        seen = self.e.state.get(f"{self.k}_seen", {})
         seen = {k: v for k, v in seen.items() if v == today}
         try:
             gainers = self.screener(self.p)
         except Exception as ex:  # screener is unofficial; never break the main bot
             log.warning("papertest screener failed: %s", ex)
             return
-        self.e.state.set("paper_last_scan", {"ts": now, "found": [g["symbol"] for g in gainers[:5]]})
+        self.e.state.set(f"{self.k}_last_scan", {"ts": now, "found": [g["symbol"] for g in gainers[:5]]})
         for g in gainers:
             if len(open_) >= self.p["max_positions"]:
                 break
@@ -124,22 +132,24 @@ class PaperTest:
             qty = self.p["position_eur"] / g["price"]
             open_[sym] = {"entry": g["price"], "qty": qty, "ts": now}
             seen[sym] = today
-            self.e.tg.send(f"[TEST] koupil by {sym} @ {g['price']:.3f} "
-                           f"(dnes {g['change_pct']:+.0%}), cíl +{self.p['take_profit_pct']:.0%}, "
-                           f"stop −{self.p['stop_loss_pct']:.0%}")
-        self.e.state.set("paper_open", open_)
-        self.e.state.set("paper_seen", seen)
+            if not self.quiet:
+                self.e.tg.send(f"{self.label} koupil by {sym} @ {g['price']:.3f} "
+                               f"(dnes {g['change_pct']:+.0%}), cíl +{self.p['take_profit_pct']:.0%}, "
+                               f"stop −{self.p['stop_loss_pct']:.0%}")
+        self.e.state.set(f"{self.k}_open", open_)
+        self.e.state.set(f"{self.k}_seen", seen)
 
     def summary(self) -> str:
-        trades = self.e.state.get("paper_trades", [])
+        trades = self.e.state.get(f"{self.k}_trades", [])
         open_ = self._open()
         if not trades and not open_:
-            return "[TEST] Zatím žádné testovací obchody."
+            return f"{self.label} Zatím žádné testovací obchody."
         wins = [t for t in trades if t["net"] > 0]
         gross = sum(t["gross"] for t in trades)
         net = sum(t["net"] for t in trades)
         days = len({datetime.fromtimestamp(t["closed"], NY).date() for t in trades}) or 1
-        lines = ["[TEST] Malé akcie, momentum (jen na papíře):",
+        lines = [f"{self.label} Malé akcie, cíl +{self.p['take_profit_pct']:.0%} / "
+                 f"stop −{self.p['stop_loss_pct']:.0%} (jen na papíře):",
                  f"Obchodů: {len(trades)} za {days} dní, v zisku po nákladech {len(wins)}",
                  f"Výsledek před náklady: {gross:+.2f} €",
                  f"Výsledek po nákladech (spread + konverze): {net:+.2f} €",
@@ -153,3 +163,9 @@ class PaperTest:
         if open_:
             lines.append("Otevřené: " + ", ".join(f"{s} @ {p['entry']:.3f}" for s, p in open_.items()))
         return "\n".join(lines)
+
+
+def variants(engine, screener=screen_gainers) -> list:
+    """All configured paper-test variants (papertest, papertest_b, …)."""
+    return [PaperTest(engine, screener, k) for k in sorted(engine.cfg)
+            if k.startswith("papertest") and (engine.cfg.get(k) or {}).get("enabled")]
