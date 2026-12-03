@@ -567,4 +567,8 @@ class Engine:
                  f"Obchody dnes: {len(trades)}"]
         lines += [f"- {t['side']} {t['ticker']} {t['quantity']} @ {t['price']:.2f} ({t['reason']})"
                   for t in trades]
-        self.tg.send("\n".join(lines) + "\n\n" + self.status_text())
+        text = "\n".join(lines) + "\n\n" + self.status_text()
+        pt = PaperTest(self)
+        if pt.enabled:
+            text += "\n\n" + pt.summary()
+        self.tg.send(text)
