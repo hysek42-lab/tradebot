@@ -1,0 +1,155 @@
+"""Forward paper test of a small-cap momentum idea. NO real or demo orders.
+
+Rules (config section `papertest`), decided in advance:
+- Every run during US market hours, ask Yahoo for US stocks priced
+  min_price–max_price that are up >= min_gain_pct today on >= min_volume shares.
+- Paper-buy up to max_positions of the biggest gainers that Trading 212 lists,
+  each stock at most once per day, `position_eur` each.
+- Paper-sell at +take_profit_pct (limit), -stop_loss_pct (stop) or before the
+  US close. If both levels are touched in the same 5-minute bar, the stop is
+  assumed (worst case).
+- Costs per side: spread_pct + fx_pct, applied to every buy and sell.
+All trades are logged and summarised with /test.
+"""
+import logging
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+
+log = logging.getLogger(__name__)
+NY = ZoneInfo("America/New_York")
+
+
+def screen_gainers(p: dict) -> list[dict]:
+    """Biggest US gainers in the price band. Returns dicts: symbol, price, change_pct, volume."""
+    import yfinance as yf
+    from yfinance import EquityQuery as Q
+    q = Q("and", [
+        Q("eq", ["region", "us"]),
+        Q("btwn", ["intradayprice", p["min_price"], p["max_price"]]),
+        Q("gt", ["percentchange", p["min_gain_pct"] * 100]),
+        Q("gt", ["dayvolume", p["min_volume"]]),
+    ])
+    res = yf.screen(q, sortField="percentchange", sortAsc=False, size=50)
+    out = []
+    for r in (res or {}).get("quotes", []):
+        try:
+            out.append({"symbol": r["symbol"], "price": float(r["regularMarketPrice"]),
+                        "change_pct": float(r.get("regularMarketChangePercent", 0)) / 100,
+                        "volume": float(r.get("regularMarketVolume", 0))})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+class PaperTest:
+    def __init__(self, engine, screener=screen_gainers):
+        self.e = engine
+        self.p = engine.cfg.get("papertest") or {}
+        self.screener = screener
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.p.get("enabled"))
+
+    def _cost(self) -> float:
+        return self.p.get("spread_pct", 0.01) + self.p.get("fx_pct", 0.0015)
+
+    def _open(self) -> dict:
+        return self.e.state.get("paper_open", {})
+
+    def _close(self, sym: str, price: float, reason: str, now: float) -> None:
+        open_ = self._open()
+        pos = open_.pop(sym)
+        c = self._cost()
+        gross = pos["qty"] * (price - pos["entry"])
+        net = pos["qty"] * (price * (1 - c) - pos["entry"] * (1 + c))
+        trades = self.e.state.get("paper_trades", [])
+        trades.append({"sym": sym, "entry": pos["entry"], "exit": price, "qty": pos["qty"],
+                       "gross": gross, "net": net, "reason": reason,
+                       "opened": pos["ts"], "closed": now})
+        self.e.state.set("paper_trades", trades[-1000:])
+        self.e.state.set("paper_open", open_)
+        self.e.tg.send(f"[TEST] prodal by {sym} @ {price:.3f} ({reason}), "
+                       f"{(price / pos['entry'] - 1):+.1%}, po nákladech {net:+.2f} €")
+
+    def run(self, now_ny: datetime | None = None) -> None:
+        if not self.enabled:
+            return
+        now_ny = now_ny or datetime.now(tz=NY)
+        now = now_ny.timestamp()
+        close_t = now_ny.replace(hour=15, minute=50, second=0, microsecond=0)
+        open_ = self._open()
+
+        # exits from 5-minute bars since entry
+        if open_:
+            bars = self.e.data.intraday(list(open_))
+            for sym, pos in list(open_.items()):
+                b = bars.get(sym)
+                if b is None or not len(b):
+                    continue
+                since = b[b.index >= pd.Timestamp(pos["ts"], unit="s", tz="UTC")]
+                target = pos["entry"] * (1 + self.p["take_profit_pct"])
+                stop = pos["entry"] * (1 - self.p["stop_loss_pct"])
+                hit_stop = len(since) and float(since["Low"].min()) <= stop
+                hit_target = len(since) and float(since["High"].max()) >= target
+                if hit_stop:
+                    self._close(sym, stop, f"stop −{self.p['stop_loss_pct']:.0%}", now)
+                elif hit_target:
+                    self._close(sym, target, f"cíl +{self.p['take_profit_pct']:.0%}", now)
+                elif now_ny >= close_t:
+                    self._close(sym, float(b["Close"].iloc[-1]), "konec dne", now)
+
+        # entries
+        open_ = self._open()
+        if now_ny >= close_t or len(open_) >= self.p["max_positions"]:
+            return
+        today = now_ny.date().isoformat()
+        seen = self.e.state.get("paper_seen", {})
+        seen = {k: v for k, v in seen.items() if v == today}
+        try:
+            gainers = self.screener(self.p)
+        except Exception as ex:  # screener is unofficial; never break the main bot
+            log.warning("papertest screener failed: %s", ex)
+            return
+        self.e.state.set("paper_last_scan", {"ts": now, "found": [g["symbol"] for g in gainers[:5]]})
+        for g in gainers:
+            if len(open_) >= self.p["max_positions"]:
+                break
+            sym = g["symbol"]
+            if sym in open_ or sym in seen or not self.e.ticker_for(sym, "us"):
+                continue
+            qty = self.p["position_eur"] / g["price"]
+            open_[sym] = {"entry": g["price"], "qty": qty, "ts": now}
+            seen[sym] = today
+            self.e.tg.send(f"[TEST] koupil by {sym} @ {g['price']:.3f} "
+                           f"(dnes {g['change_pct']:+.0%}), cíl +{self.p['take_profit_pct']:.0%}, "
+                           f"stop −{self.p['stop_loss_pct']:.0%}")
+        self.e.state.set("paper_open", open_)
+        self.e.state.set("paper_seen", seen)
+
+    def summary(self) -> str:
+        trades = self.e.state.get("paper_trades", [])
+        open_ = self._open()
+        if not trades and not open_:
+            return "[TEST] Zatím žádné testovací obchody."
+        wins = [t for t in trades if t["net"] > 0]
+        gross = sum(t["gross"] for t in trades)
+        net = sum(t["net"] for t in trades)
+        days = len({datetime.fromtimestamp(t["closed"], NY).date() for t in trades}) or 1
+        lines = ["[TEST] Malé akcie, momentum (jen na papíře):",
+                 f"Obchodů: {len(trades)} za {days} dní, v zisku po nákladech {len(wins)}",
+                 f"Výsledek před náklady: {gross:+.2f} €",
+                 f"Výsledek po nákladech (spread + konverze): {net:+.2f} €",
+                 f"Na pozici {self.p.get('position_eur', 0):.0f} €, max {self.p.get('max_positions', 0)} najednou"]
+        by_reason = {}
+        for t in trades:
+            r = by_reason.setdefault(t["reason"], [0, 0.0])
+            r[0] += 1
+            r[1] += t["net"]
+        lines += [f"- {k}: {n}× ({v:+.2f} €)" for k, (n, v) in by_reason.items()]
+        if open_:
+            lines.append("Otevřené: " + ", ".join(f"{s} @ {p['entry']:.3f}" for s, p in open_.items()))
+        return "\n".join(lines)

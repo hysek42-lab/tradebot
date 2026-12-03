@@ -101,3 +101,18 @@ order:
   qty_decimals: 2
 
 report_time: "22:20"
+
+# Test malých akcií jen na papíře (žádné skutečné ani demo příkazy).
+# Pravidla stanovená předem, souhrn kdykoli příkazem /test.
+papertest:
+  enabled: true
+  min_price: 1               # cena akcie v USD
+  max_price: 5
+  min_gain_pct: 0.10         # dnes aspoň +10 %
+  min_volume: 1000000        # aspoň milion zobchodovaných kusů dnes
+  max_positions: 3
+  position_eur: 300          # fiktivní částka na jeden obchod
+  take_profit_pct: 0.08      # prodej při +8 %
+  stop_loss_pct: 0.05        # prodej při −5 %
+  spread_pct: 0.01           # odhad spreadu na každý nákup i prodej
+  fx_pct: 0.0015             # konverze EUR/USD na každý nákup i prodej

@@ -475,3 +475,44 @@ def test_new_listings_are_reported(cfg):
     eng.instruments()
     assert any("Nové akcie" in m and "NewCo" in m for m in tg.sent)
     assert eng.state.get("new_listings")[-1]["ticker"] == "NEWCO_US_EQ"
+
+
+def test_papertest_buys_gainers_and_exits_at_target_or_stop(cfg):
+    from tradebot.papertest import PaperTest
+    cfg["papertest"] = yaml.safe_load((ROOT / "config.yaml").read_text())["papertest"]
+    broker = FakeBroker()
+    broker.inst += [{"ticker": "PENY_US_EQ", "type": "STOCK", "currencyCode": "USD", "isin": "X1"},
+                    {"ticker": "DUD_US_EQ", "type": "STOCK", "currencyCode": "USD", "isin": "X2"}]
+    data = FakeData({}, {"PENY": 2.0, "DUD": 3.0})
+    eng, tg = make_engine(cfg, broker, data)
+    gainers = [{"symbol": "PENY", "price": 2.0, "change_pct": 0.3, "volume": 5e6},
+               {"symbol": "DUD", "price": 3.0, "change_pct": 0.2, "volume": 2e6},
+               {"symbol": "NOTINT212", "price": 1.5, "change_pct": 0.5, "volume": 9e6}]
+    t0 = datetime(2026, 12, 3, 11, 0, tzinfo=NY)
+    pt = PaperTest(eng, screener=lambda p: gainers)
+    pt.run(t0)
+    assert set(eng.state.get("paper_open")) == {"PENY", "DUD"}
+    assert broker.orders == []                                   # never trades for real
+
+    # bars after entry: PENY reaches +10 %, DUD drops -6 %
+    def intraday(syms):
+        idx = pd.date_range(end=pd.Timestamp("2099-01-01", tz="UTC"), periods=3, freq="5min")
+        out = {}
+        if "PENY" in syms:
+            out["PENY"] = pd.DataFrame({"High": [2.0, 2.2, 2.1], "Low": [1.99, 2.0, 2.0],
+                                        "Close": [2.0, 2.1, 2.1]}, index=idx)
+        if "DUD" in syms:
+            out["DUD"] = pd.DataFrame({"High": [3.0, 3.0, 2.9], "Low": [2.9, 2.8, 2.8],
+                                       "Close": [2.9, 2.85, 2.85]}, index=idx)
+        return out
+    data.intraday = intraday
+    pt.run(t0.replace(hour=11, minute=30))
+    trades = {t["sym"]: t for t in eng.state.get("paper_trades")}
+    assert trades["PENY"]["reason"].startswith("cíl") and trades["PENY"]["net"] > 0
+    assert trades["DUD"]["reason"].startswith("stop") and trades["DUD"]["net"] < 0
+    # costs make net worse than gross
+    assert trades["PENY"]["net"] < trades["PENY"]["gross"]
+    # same stock is not bought twice the same day
+    pt.run(t0.replace(hour=12))
+    assert "PENY" not in eng.state.get("paper_open", {})
+    assert "Obchodů: 2" in pt.summary()

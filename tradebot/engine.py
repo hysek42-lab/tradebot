@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import strategies
+from .papertest import PaperTest
 from .risk import check_guards, round_down, size_active
 from .t212 import OrderUncertain, T212Error
 
@@ -146,6 +147,8 @@ class Engine:
                 self.tg.send("Zavírám všechny aktivní pozice a zastavuji bota.")
             elif cmd == "/status":
                 self.tg.send(self.status_text())
+            elif cmd in ("/test", "/papir"):
+                self.tg.send(PaperTest(self).summary())
 
     # ------------------------------------------------------------------ cycle
     def cycle(self) -> None:
@@ -175,6 +178,11 @@ class Engine:
         self.state.set("diag_markets", {"ts": time.time(), "open": open_markets})
         if not open_markets:
             return
+        if "us" in open_markets:
+            try:  # forward paper test, never sends orders
+                PaperTest(self).run(self._now())
+            except Exception as e:
+                log.warning("papertest failed: %s", e)
 
         if self.state.get("flatten_requested"):
             remaining = 0

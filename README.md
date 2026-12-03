@@ -125,6 +125,14 @@ nano /opt/tradebot/.env        # vlož klíče
 systemctl restart tradebot
 ```
 
+## Test malých akcií (jen na papíře)
+
+Během obchodních hodin v USA bot hledá akcie za 1–5 $, které dnes vyrostly
+aspoň o 10 % na velkém objemu, a **zapisuje si** fiktivní nákupy (max. 3 po 300 €).
+Prodá při +8 %, −5 % nebo před koncem dne. Počítá se spreadem 1 % a konverzí
+0,15 % na každý nákup i prodej. Žádné skutečné ani demo příkazy.
+Zprávy začínají „[TEST]“, souhrn kdykoli přes `/test`.
+
 ## Hlídání nových akcií
 
 Jednou denně bot porovná seznam akcií v Trading 212 s předchozím dnem a nové
