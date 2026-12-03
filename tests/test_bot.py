@@ -528,6 +528,7 @@ def test_papertest_variants_are_independent(cfg):
     eng, tg = make_engine(cfg, broker, data)
     g = [{"symbol": "PENY", "price": 2.0, "change_pct": 0.3, "volume": 5e6}]
     vs = variants(eng, lambda p: g)
+    vs = [v for v in vs if v.section in ("papertest", "papertest_b")]
     assert [v.section for v in vs] == ["papertest", "papertest_b"]
     t0 = datetime(2026, 12, 3, 11, 0, tzinfo=NY)
     for v in vs:
@@ -540,3 +541,36 @@ def test_papertest_variants_are_independent(cfg):
     assert len(eng.state.get("paper_trades")) == 1            # +9 % hits the +8 % target
     assert eng.state.get("papertest_b_open")                   # but not +12 %, still open
     assert not any("[TEST B]" in m for m in tg.sent)           # variant B is quiet
+
+
+def test_papertest_trailing_pullback_window_and_maxgain(cfg):
+    from tradebot.papertest import PaperTest
+    full = yaml.safe_load((ROOT / "config.yaml").read_text())
+    for k in ("papertest_c", "papertest_d", "papertest_e", "papertest_f"):
+        cfg[k] = full[k]
+    broker = FakeBroker()
+    broker.inst.append({"ticker": "PENY_US_EQ", "type": "STOCK", "currencyCode": "USD", "isin": "X1"})
+    data = FakeData({}, {"PENY": 2.0})
+    eng, tg = make_engine(cfg, broker, data)
+    t0 = datetime(2026, 12, 3, 10, 0, tzinfo=NY)
+    hot = [{"symbol": "PENY", "price": 2.0, "change_pct": 0.8, "volume": 5e6, "day_high": 2.0}]
+    # F skips +80 %, D skips (no pullback), E buys at 10:00, C buys
+    for k, bought in [("papertest_f", False), ("papertest_d", False), ("papertest_e", True), ("papertest_c", True)]:
+        PaperTest(eng, lambda p: hot, k).run(t0)
+        assert bool(eng.state.get(f"{k}_open")) == bought, k
+    # E does not buy after 11:30 NY
+    eng.state.set("papertest_e_open", {}); eng.state.set("papertest_e_seen", {})
+    PaperTest(eng, lambda p: hot, "papertest_e").run(t0.replace(hour=12))
+    assert not eng.state.get("papertest_e_open")
+    # D buys after a 10 % pullback from the day high
+    pulled = [{**hot[0], "change_pct": 0.3, "price": 1.8}]
+    PaperTest(eng, lambda p: pulled, "papertest_d").run(t0)
+    assert eng.state.get("papertest_d_open")
+    # C: runs to +30 %, then falls 5 % from the peak -> sells well above +8 %
+    idx = pd.date_range(end=pd.Timestamp("2099-01-01", tz="UTC"), periods=4, freq="5min")
+    data.intraday = lambda syms: {"PENY": pd.DataFrame(
+        {"High": [2.2, 2.6, 2.6, 2.5], "Low": [2.0, 2.4, 2.45, 2.40], "Close": [2.2, 2.5, 2.5, 2.42]},
+        index=idx)}
+    PaperTest(eng, lambda p: [], "papertest_c").run(t0.replace(hour=11))
+    t = eng.state.get("papertest_c_trades")[-1]
+    assert t["exit"] == pytest.approx(2.6 * 0.95) and "posuvný" in t["reason"]

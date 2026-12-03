@@ -38,7 +38,8 @@ def screen_gainers(p: dict) -> list[dict]:
         try:
             out.append({"symbol": r["symbol"], "price": float(r["regularMarketPrice"]),
                         "change_pct": float(r.get("regularMarketChangePercent", 0)) / 100,
-                        "volume": float(r.get("regularMarketVolume", 0))})
+                        "volume": float(r.get("regularMarketVolume", 0)),
+                        "day_high": float(r.get("regularMarketDayHigh") or r["regularMarketPrice"])})
         except (KeyError, TypeError, ValueError):
             continue
     return out
@@ -83,6 +84,19 @@ class PaperTest:
             self.e.tg.send(f"{self.label} prodal by {sym} @ {price:.3f} ({reason}), "
                            f"{(price / pos['entry'] - 1):+.1%}, po nákladech {net:+.2f} €")
 
+    def rules(self) -> str:
+        p = self.p
+        exit_ = (f"posuvný stop −{p['trail_pct']:.0%}" if p.get("trail_pct")
+                 else f"cíl +{p['take_profit_pct']:.0%}")
+        extra = []
+        if p.get("pullback_pct"):
+            extra.append(f"nákup po stažení −{p['pullback_pct']:.0%} od maxima")
+        if p.get("entry_until_ny"):
+            extra.append(f"nákupy do {p['entry_until_ny']} NY")
+        if p.get("max_gain_pct"):
+            extra.append(f"bez akcií nad +{p['max_gain_pct']:.0%}")
+        return ", ".join([exit_, f"stop −{p['stop_loss_pct']:.0%}"] + extra)
+
     def run(self, now_ny: datetime | None = None) -> None:
         if not self.enabled:
             return
@@ -99,8 +113,28 @@ class PaperTest:
                 if b is None or not len(b):
                     continue
                 since = b[b.index >= pd.Timestamp(pos["ts"], unit="s", tz="UTC")]
-                target = pos["entry"] * (1 + self.p["take_profit_pct"])
                 stop = pos["entry"] * (1 - self.p["stop_loss_pct"])
+                trail = self.p.get("trail_pct")
+                if trail:
+                    # posuvný stop: −trail od nejvyššího bodu od nákupu (vrchol z předchozích svíček)
+                    peak, exit_px = pos.get("peak", pos["entry"]), None
+                    for _, bar in since.iterrows():
+                        level = max(stop, peak * (1 - trail))
+                        if float(bar["Low"]) <= level:
+                            exit_px = level
+                            break
+                        peak = max(peak, float(bar["High"]))
+                    pos["peak"] = peak
+                    if exit_px is not None:
+                        why = "stop" if exit_px <= stop else f"posuvný stop (vrchol {peak:.3f})"
+                        self._close(sym, exit_px, why, now)
+                    elif now_ny >= close_t:
+                        self._close(sym, float(b["Close"].iloc[-1]), "konec dne", now)
+                    else:
+                        open_[sym] = pos
+                        self.e.state.set(f"{self.k}_open", open_)
+                    continue
+                target = pos["entry"] * (1 + self.p["take_profit_pct"])
                 hit_stop = len(since) and float(since["Low"].min()) <= stop
                 hit_target = len(since) and float(since["High"].max()) >= target
                 if hit_stop:
@@ -114,6 +148,11 @@ class PaperTest:
         open_ = self._open()
         if now_ny >= close_t or len(open_) >= self.p["max_positions"]:
             return
+        until = self.p.get("entry_until_ny")          # např. "11:30" = 17:30 u nás
+        if until:
+            hh, mm = map(int, until.split(":"))
+            if (now_ny.hour, now_ny.minute) >= (hh, mm):
+                return
         today = now_ny.date().isoformat()
         seen = self.e.state.get(f"{self.k}_seen", {})
         seen = {k: v for k, v in seen.items() if v == today}
@@ -129,13 +168,17 @@ class PaperTest:
             sym = g["symbol"]
             if sym in open_ or sym in seen or not self.e.ticker_for(sym, "us"):
                 continue
+            if self.p.get("max_gain_pct") and g["change_pct"] > self.p["max_gain_pct"]:
+                continue
+            pb = self.p.get("pullback_pct")
+            if pb and g["price"] > g.get("day_high", g["price"]) * (1 - pb):
+                continue
             qty = self.p["position_eur"] / g["price"]
             open_[sym] = {"entry": g["price"], "qty": qty, "ts": now}
             seen[sym] = today
             if not self.quiet:
                 self.e.tg.send(f"{self.label} koupil by {sym} @ {g['price']:.3f} "
-                               f"(dnes {g['change_pct']:+.0%}), cíl +{self.p['take_profit_pct']:.0%}, "
-                               f"stop −{self.p['stop_loss_pct']:.0%}")
+                               f"(dnes {g['change_pct']:+.0%}), {self.rules()}")
         self.e.state.set(f"{self.k}_open", open_)
         self.e.state.set(f"{self.k}_seen", seen)
 
@@ -148,8 +191,7 @@ class PaperTest:
         gross = sum(t["gross"] for t in trades)
         net = sum(t["net"] for t in trades)
         days = len({datetime.fromtimestamp(t["closed"], NY).date() for t in trades}) or 1
-        lines = [f"{self.label} Malé akcie, cíl +{self.p['take_profit_pct']:.0%} / "
-                 f"stop −{self.p['stop_loss_pct']:.0%} (jen na papíře):",
+        lines = [f"{self.label} {self.p.get('name', 'Malé akcie')}: {self.rules()} (jen na papíře)",
                  f"Obchodů: {len(trades)} za {days} dní, v zisku po nákladech {len(wins)}",
                  f"Výsledek před náklady: {gross:+.2f} €",
                  f"Výsledek po nákladech (spread + konverze): {net:+.2f} €",

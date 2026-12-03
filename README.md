@@ -133,6 +133,10 @@ Prodá při +8 %, −5 % nebo před koncem dne. Počítá se spreadem 1 % a konv
 0,15 % na každý nákup i prodej. Žádné skutečné ani demo příkazy.
 Zprávy začínají „[TEST]“, souhrn kdykoli přes `/test`.
 
+Vedle běží potichu varianty se stejnými pravidly a jednou změnou:
+B cíl +12 %, C posuvný stop −5 % od vrcholu, D nákup až po stažení −7 % od
+denního maxima, E nákupy jen do 17:30 našeho času, F bez akcií nad +50 % za den.
+
 ## Hlídání nových akcií
 
 Jednou denně bot porovná seznam akcií v Trading 212 s předchozím dnem a nové

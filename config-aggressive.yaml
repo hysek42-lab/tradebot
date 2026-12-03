@@ -107,6 +107,7 @@ report_time: "22:20"
 papertest:
   enabled: true
   label: "[TEST]"
+  name: "Původní"
   min_price: 1               # cena akcie v USD
   max_price: 5
   min_gain_pct: 0.10         # dnes aspoň +10 %
@@ -123,6 +124,7 @@ papertest:
 papertest_b:
   enabled: true
   label: "[TEST B]"
+  name: "Cíl +12 %"
   quiet: true
   min_price: 1
   max_price: 5
@@ -131,6 +133,75 @@ papertest_b:
   max_positions: 3
   position_eur: 300
   take_profit_pct: 0.12      # prodej při +12 %
+  stop_loss_pct: 0.05
+  spread_pct: 0.01
+  fx_pct: 0.0015
+
+# Varianty C–F: každá mění jen jednu věc oproti původnímu testu.
+papertest_c:
+  enabled: true
+  label: "[TEST C]"
+  name: "Nechat vítěze běžet"
+  quiet: true
+  take_profit_pct: null
+  trail_pct: 0.05            # prodej při poklesu o 5 % od vrcholu
+  min_price: 1
+  max_price: 5
+  min_gain_pct: 0.10
+  min_volume: 1000000
+  max_positions: 3
+  position_eur: 300
+  stop_loss_pct: 0.05
+  spread_pct: 0.01
+  fx_pct: 0.0015
+
+papertest_d:
+  enabled: true
+  label: "[TEST D]"
+  name: "Nákup po stažení"
+  quiet: true
+  take_profit_pct: 0.08
+  pullback_pct: 0.07         # kupuje, až je cena aspoň 7 % pod dnešním maximem
+  min_price: 1
+  max_price: 5
+  min_gain_pct: 0.10
+  min_volume: 1000000
+  max_positions: 3
+  position_eur: 300
+  stop_loss_pct: 0.05
+  spread_pct: 0.01
+  fx_pct: 0.0015
+
+papertest_e:
+  enabled: true
+  label: "[TEST E]"
+  name: "Jen první dvě hodiny"
+  quiet: true
+  take_profit_pct: 0.08
+  entry_until_ny: "11:30"    # = 17:30 našeho času
+  min_price: 1
+  max_price: 5
+  min_gain_pct: 0.10
+  min_volume: 1000000
+  max_positions: 3
+  position_eur: 300
+  stop_loss_pct: 0.05
+  spread_pct: 0.01
+  fx_pct: 0.0015
+
+papertest_f:
+  enabled: true
+  label: "[TEST F]"
+  name: "Bez extrémů"
+  quiet: true
+  take_profit_pct: 0.08
+  max_gain_pct: 0.50         # vynechá akcie, které dnes vyrostly o víc než 50 %
+  min_price: 1
+  max_price: 5
+  min_gain_pct: 0.10
+  min_volume: 1000000
+  max_positions: 3
+  position_eur: 300
   stop_loss_pct: 0.05
   spread_pct: 0.01
   fx_pct: 0.0015
