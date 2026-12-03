@@ -460,3 +460,18 @@ def test_backtest_dip_buys_drop_and_sells_target():
                          "Low": [p * 0.999 for p in px], "Close": px}, index=idx)
     res = bt_dip("t", agg, {"X": bars}, 1500, {"X": 0.0005})
     assert len(res.trades) == 1 and res.trades[0]["pnl"] > 0 and not res.open_positions
+
+
+def test_new_listings_are_reported(cfg):
+    import json as _json
+    broker, data, entry = breakout_setup(cfg)
+    (cfg["data_dir"] / "instruments.json").write_text(_json.dumps(broker.inst))
+    import os, time as _t
+    old = _t.time() - 2 * 86400
+    os.utime(cfg["data_dir"] / "instruments.json", (old, old))
+    broker.inst = broker.inst + [{"ticker": "NEWCO_US_EQ", "type": "STOCK", "currencyCode": "USD",
+                                  "isin": "US999", "name": "NewCo Inc."}]
+    eng, tg = make_engine(cfg, broker, data)
+    eng.instruments()
+    assert any("Nové akcie" in m and "NewCo" in m for m in tg.sent)
+    assert eng.state.get("new_listings")[-1]["ticker"] == "NEWCO_US_EQ"

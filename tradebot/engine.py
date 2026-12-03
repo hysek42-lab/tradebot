@@ -42,9 +42,30 @@ class Engine:
             items = json.loads(cache.read_text())
         else:
             items = self.client.instruments()
+            if cache.exists() and self.cfg.get("new_listings_watch", True):
+                self._report_new_listings(json.loads(cache.read_text()), items)
             cache.write_text(json.dumps(items))
         self._instruments = {i["ticker"]: i for i in items}
         return self._instruments
+
+    def _report_new_listings(self, old: list, new: list) -> None:
+        """Telegram note about stocks that appeared in Trading 212 since yesterday."""
+        before = {i["ticker"] for i in old}
+        added = [i for i in new if i["ticker"] not in before and i.get("type") == "STOCK"]
+        if not added:
+            return
+        log = self.state.get("new_listings", [])
+        log += [{"ticker": i["ticker"], "name": i.get("name") or i.get("shortName", ""),
+                 "ccy": i.get("currencyCode", ""), "ts": time.time()} for i in added]
+        self.state.set("new_listings", log[-200:])
+        lines = [f"Nové akcie v Trading 212 ({len(added)}):"]
+        for i in added[:15]:
+            lines.append(f"- {i.get('name') or i.get('shortName', '')} ({i['ticker']}, "
+                         f"{i.get('currencyCode', '')})")
+        if len(added) > 15:
+            lines.append(f"…a dalších {len(added) - 15}")
+        lines.append("Nové v T212 neznamená vždy čerstvé IPO, někdy jen nově přidaná starší firma.")
+        self.tg.send("\n".join(lines))
 
     # ---------------------------------------------------------------- markets
     def markets(self) -> dict:

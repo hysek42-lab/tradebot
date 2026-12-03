@@ -125,6 +125,12 @@ nano /opt/tradebot/.env        # vlož klíče
 systemctl restart tradebot
 ```
 
+## Hlídání nových akcií
+
+Jednou denně bot porovná seznam akcií v Trading 212 s předchozím dnem a nové
+pošle na Telegram. Jen upozornění, sám je nekupuje. Vypnutí: v konfiguraci
+`new_listings_watch: false`.
+
 ## Backtest
 
 Actions → **backtest** → Run workflow. Prožene strategie historickými daty
