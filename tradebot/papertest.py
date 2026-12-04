@@ -70,7 +70,9 @@ class PaperTest:
 
     def _close(self, sym: str, price: float, reason: str, now: float) -> None:
         open_ = self._open()
-        pos = open_.pop(sym)
+        pos = open_.pop(sym, None)
+        if pos is None:              # už prodáno (ochrana proti dvojímu prodeji)
+            return
         c = self._cost()
         gross = pos["qty"] * (price - pos["entry"])
         net = pos["qty"] * (price * (1 - c) - pos["entry"] * (1 + c))
@@ -117,22 +119,27 @@ class PaperTest:
                 trail = self.p.get("trail_pct")
                 if trail:
                     # posuvný stop: −trail od nejvyššího bodu od nákupu (vrchol z předchozích svíček)
-                    peak, exit_px = pos.get("peak", pos["entry"]), None
+                    # vrchol se vždy počítá znovu od nákupu, svíčku po svíčce, aby se
+                    # starší svíčky neporovnávaly s vrcholem, který přišel až po nich
+                    peak, exit_px = pos["entry"], None
                     for _, bar in since.iterrows():
                         level = max(stop, peak * (1 - trail))
                         if float(bar["Low"]) <= level:
                             exit_px = level
                             break
                         peak = max(peak, float(bar["High"]))
-                    pos["peak"] = peak
                     if exit_px is not None:
-                        why = "stop" if exit_px <= stop else f"posuvný stop (vrchol {peak:.3f})"
+                        why = "stop" if exit_px <= stop else "posuvný stop"
                         self._close(sym, exit_px, why, now)
                     elif now_ny >= close_t:
                         self._close(sym, float(b["Close"].iloc[-1]), "konec dne", now)
                     else:
-                        open_[sym] = pos
-                        self.e.state.set(f"{self.k}_open", open_)
+                        # ulož vrchol do čerstvého stavu, ne do staré kopie
+                        # (stará kopie by vrátila mezitím prodané pozice zpět)
+                        cur = self._open()
+                        if sym in cur:
+                            cur[sym]["peak"] = peak
+                            self.e.state.set(f"{self.k}_open", cur)
                     continue
                 target = pos["entry"] * (1 + self.p["take_profit_pct"])
                 hit_stop = len(since) and float(since["Low"].min()) <= stop
@@ -182,8 +189,19 @@ class PaperTest:
         self.e.state.set(f"{self.k}_open", open_)
         self.e.state.set(f"{self.k}_seen", seen)
 
+    def _unique_trades(self) -> list[dict]:
+        """Obchody bez duplicit (stejný titul + stejný čas nákupu = jeden obchod).
+        Odstraní fantomové prodeje, které vznikly chybou v posuvném stopu."""
+        seen, out = set(), []
+        for t in self.e.state.get(f"{self.k}_trades", []):
+            key = (t["sym"], t["opened"])
+            if key not in seen:
+                seen.add(key)
+                out.append(t)
+        return out
+
     def summary(self) -> str:
-        trades = self.e.state.get(f"{self.k}_trades", [])
+        trades = self._unique_trades()
         open_ = self._open()
         if not trades and not open_:
             return f"{self.label} Zatím žádné testovací obchody."
@@ -192,19 +210,24 @@ class PaperTest:
         net = sum(t["net"] for t in trades)
         days = len({datetime.fromtimestamp(t["closed"], NY).date() for t in trades}) or 1
         lines = [f"{self.label} {self.p.get('name', 'Malé akcie')}: {self.rules()} (jen na papíře)",
-                 f"Obchodů: {len(trades)} za {days} dní, v zisku po nákladech {len(wins)}",
+                 f"Obchodů: {len(trades)} za {days} {_days_word(days)}, v zisku po nákladech {len(wins)}",
                  f"Výsledek před náklady: {gross:+.2f} €",
                  f"Výsledek po nákladech (spread + konverze): {net:+.2f} €",
                  f"Na pozici {self.p.get('position_eur', 0):.0f} €, max {self.p.get('max_positions', 0)} najednou"]
         by_reason = {}
         for t in trades:
-            r = by_reason.setdefault(t["reason"], [0, 0.0])
+            reason = t["reason"].split(" (vrchol")[0]   # staré záznamy měly vrchol v názvu
+            r = by_reason.setdefault(reason, [0, 0.0])
             r[0] += 1
             r[1] += t["net"]
         lines += [f"- {k}: {n}× ({v:+.2f} €)" for k, (n, v) in by_reason.items()]
         if open_:
             lines.append("Otevřené: " + ", ".join(f"{s} @ {p['entry']:.3f}" for s, p in open_.items()))
         return "\n".join(lines)
+
+
+def _days_word(n: int) -> str:
+    return "den" if n == 1 else "dny" if 2 <= n <= 4 else "dní"
 
 
 def variants(engine, screener=screen_gainers) -> list:

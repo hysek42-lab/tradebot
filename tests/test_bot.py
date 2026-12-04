@@ -574,3 +574,39 @@ def test_papertest_trailing_pullback_window_and_maxgain(cfg):
     PaperTest(eng, lambda p: [], "papertest_c").run(t0.replace(hour=11))
     t = eng.state.get("papertest_c_trades")[-1]
     assert t["exit"] == pytest.approx(2.6 * 0.95) and "posuvný" in t["reason"]
+
+
+def test_papertest_trailing_sold_position_is_not_resurrected(cfg):
+    """Regrese: prodaná pozice se nesmí vrátit mezi otevřené a prodávat se dokola."""
+    from tradebot.papertest import PaperTest
+    cfg["papertest_c"] = yaml.safe_load((ROOT / "config.yaml").read_text())["papertest_c"]
+    broker = FakeBroker()
+    data = FakeData({}, {})
+    eng, tg = make_engine(cfg, broker, data)
+    t0 = datetime(2026, 12, 3, 11, 0, tzinfo=NY)
+    eng.state.set("papertest_c_open", {
+        "AAA": {"entry": 2.0, "qty": 150, "ts": 0},   # spadne pod stop -> prodej
+        "BBB": {"entry": 2.0, "qty": 150, "ts": 0},   # roste -> zůstává
+    })
+    idx = pd.date_range(end=pd.Timestamp("2099-01-01", tz="UTC"), periods=2, freq="5min")
+    data.intraday = lambda syms: {
+        "AAA": pd.DataFrame({"High": [2.0, 2.0], "Low": [2.0, 1.8], "Close": [2.0, 1.8]}, index=idx),
+        "BBB": pd.DataFrame({"High": [2.1, 2.2], "Low": [2.0, 2.1], "Close": [2.1, 2.2]}, index=idx),
+    }
+    pt = PaperTest(eng, lambda p: [], "papertest_c")
+    for _ in range(5):
+        pt.run(t0)
+    assert len(eng.state.get("papertest_c_trades")) == 1
+    assert set(eng.state.get("papertest_c_open")) == {"BBB"}
+    assert eng.state.get("papertest_c_open")["BBB"]["peak"] == pytest.approx(2.2)
+
+
+def test_papertest_summary_drops_duplicate_trades(cfg):
+    from tradebot.papertest import PaperTest
+    cfg["papertest_c"] = yaml.safe_load((ROOT / "config.yaml").read_text())["papertest_c"]
+    eng, tg = make_engine(cfg, FakeBroker(), FakeData({}, {}))
+    t = {"sym": "X", "entry": 4.0, "exit": 3.9, "qty": 75, "gross": -7.5, "net": -9.0,
+         "reason": "posuvný stop (vrchol 4.285)", "opened": 100, "closed": 1.8e9}
+    eng.state.set("papertest_c_trades", [t] * 20)
+    s = PaperTest(eng, lambda p: [], "papertest_c").summary()
+    assert "Obchodů: 1 za 1 den" in s and "- posuvný stop: 1×" in s
