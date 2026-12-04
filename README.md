@@ -140,7 +140,9 @@ denního maxima, E nákupy jen do 17:30 našeho času, F bez akcií nad +50 % za
 ## Hlídání nových akcií
 
 Jednou denně bot porovná seznam akcií v Trading 212 s předchozím dnem a nové
-pošle na Telegram. Jen upozornění, sám je nekupuje. Vypnutí: v konfiguraci
+pošle na Telegram. U každé dohledá na Yahoo první obchodní den a rozdělí je na
+čerstvá IPO (do 45 dní, `new_listings_ipo_days`), starší firmy jen nově přidané
+do T212 a neověřené. Jen upozornění, sám je nekupuje. Vypnutí: v konfiguraci
 `new_listings_watch: false`.
 
 ## Backtest
