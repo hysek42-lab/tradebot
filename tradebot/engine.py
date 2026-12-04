@@ -59,13 +59,31 @@ class Engine:
         log += [{"ticker": i["ticker"], "name": i.get("name") or i.get("shortName", ""),
                  "ccy": i.get("currencyCode", ""), "ts": time.time()} for i in added]
         self.state.set("new_listings", log[-200:])
-        lines = [f"Nové akcie v Trading 212 ({len(added)}):"]
+        fresh, old_cos, unknown = [], [], []
+        ipo_days = int(self.cfg.get("new_listings_ipo_days", 45))
+        today = self._now().date()
         for i in added[:15]:
-            lines.append(f"- {i.get('name') or i.get('shortName', '')} ({i['ticker']}, "
-                         f"{i.get('currencyCode', '')})")
+            label = f"{i.get('name') or i.get('shortName', '')} ({i['ticker']}, {i.get('currencyCode', '')})"
+            ftd = None
+            lookup = getattr(self.data, "first_trade_date", None)
+            if lookup:
+                try:
+                    ftd = lookup(i["ticker"], i.get("shortName", ""))
+                except Exception as e:
+                    log.warning("first trade date %s: %s", i["ticker"], e)
+            if not ftd:
+                unknown.append(f"- {label}")
+            elif (today - ftd[0]).days <= ipo_days:
+                fresh.append(f"- {label}, od {ftd[0]:%d.%m.%Y}")
+            else:
+                old_cos.append(f"- {label}, obchoduje se od {ftd[0]:%Y}")
+        lines = [f"Nové akcie v Trading 212 ({len(added)}):"]
+        for title, rows in (("Čerstvé IPO:", fresh), ("Jen nově v T212 (starší firmy):", old_cos),
+                            ("Neověřeno (Yahoo je nezná):", unknown)):
+            if rows:
+                lines += [title] + rows
         if len(added) > 15:
             lines.append(f"…a dalších {len(added) - 15}")
-        lines.append("Nové v T212 neznamená vždy čerstvé IPO, někdy jen nově přidaná starší firma.")
         self.tg.send("\n".join(lines))
 
     # ---------------------------------------------------------------- markets

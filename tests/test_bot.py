@@ -477,6 +477,34 @@ def test_new_listings_are_reported(cfg):
     assert eng.state.get("new_listings")[-1]["ticker"] == "NEWCO_US_EQ"
 
 
+def test_new_listings_split_ipo_vs_old(cfg):
+    import json as _json, os, time as _t
+    from datetime import date
+    broker, data, entry = breakout_setup(cfg)
+    (cfg["data_dir"] / "instruments.json").write_text(_json.dumps(broker.inst))
+    old = _t.time() - 2 * 86400
+    os.utime(cfg["data_dir"] / "instruments.json", (old, old))
+    broker.inst = broker.inst + [
+        {"ticker": "IPOX_US_EQ", "type": "STOCK", "currencyCode": "USD", "name": "Fresh IPO"},
+        {"ticker": "FWZ_CA_EQ", "type": "STOCK", "currencyCode": "CAD", "name": "Fireweed"},
+        {"ticker": "ZZZ_CA_EQ", "type": "STOCK", "currencyCode": "CAD", "name": "Mystery"}]
+    dates = {"IPOX_US_EQ": (date(2026, 11, 10), "IPOX"), "FWZ_CA_EQ": (date(2017, 3, 1), "FWZ.V")}
+    data.first_trade_date = lambda t, n="": dates.get(t)
+    eng, tg = make_engine(cfg, broker, data)
+    eng.instruments()
+    msg = next(m for m in tg.sent if "Nové akcie" in m)
+    assert msg.index("Čerstvé IPO") < msg.index("Fresh IPO") < msg.index("Jen nově")
+    assert "Fireweed (FWZ_CA_EQ, CAD), obchoduje se od 2017" in msg
+    assert msg.index("Neověřeno") < msg.index("Mystery")
+
+
+def test_yahoo_candidates():
+    from tradebot.data import MarketData
+    assert MarketData.yahoo_candidates("CDLR1_US_EQ", "CDLR")[0] == "CDLR"
+    assert MarketData.yahoo_candidates("FWZ_CA_EQ", "FWZ")[:2] == ["FWZ.TO", "FWZ.V"]
+    assert "BRK-B" in MarketData.yahoo_candidates("BRK.B_US_EQ", "BRK.B")
+
+
 def test_papertest_buys_gainers_and_exits_at_target_or_stop(cfg):
     from tradebot.papertest import PaperTest
     cfg["papertest"] = yaml.safe_load((ROOT / "config.yaml").read_text())["papertest"]

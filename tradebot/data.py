@@ -89,6 +89,45 @@ class MarketData:
                 pass
         return out
 
+    # Yahoo suffixes to try for a Trading 212 country code (first hit wins).
+    YAHOO_SUFFIXES = {"US": [""], "CA": [".TO", ".V", ".NE", ".CN"], "DE": [".DE", ".F"],
+                      "GB": [".L"], "FR": [".PA"], "NL": [".AS"], "ES": [".MC"], "IT": [".MI"],
+                      "CH": [".SW"], "BE": [".BR"], "PT": [".LS"], "AT": [".VI"], "SE": [".ST"],
+                      "DK": [".CO"], "NO": [".OL"], "FI": [".HE"], "PL": [".WA"]}
+
+    @staticmethod
+    def yahoo_candidates(t212_ticker: str, short_name: str = "") -> list[str]:
+        """Possible Yahoo symbols for a T212 ticker like FWZ_CA_EQ or CDLR1_US_EQ."""
+        parts = t212_ticker.split("_")
+        country = parts[1] if len(parts) >= 3 else ""
+        bases = [b for b in dict.fromkeys([short_name, parts[0], parts[0].rstrip("0123456789")])
+                 if b]
+        if country != "US":  # EU tickers carry a lowercase exchange hint, e.g. ZALd
+            bases = [b for b in dict.fromkeys(b.rstrip("abcdefghijklmnopqrstuvwxyz") for b in bases)
+                     if b]
+        out = []
+        for b in bases:
+            b = b.replace(".", "-") if country == "US" else b
+            out += [b + suf for suf in MarketData.YAHOO_SUFFIXES.get(country, [""])]
+        return list(dict.fromkeys(out))
+
+    def first_trade_date(self, t212_ticker: str, short_name: str = "") -> tuple[date, str] | None:
+        """(first trading day, yahoo symbol) of a stock, or None if Yahoo doesn't know it."""
+        for sym in self.yahoo_candidates(t212_ticker, short_name):
+            try:
+                t = self.yf.Ticker(sym)
+                h = t.history(period="max", interval="1mo", auto_adjust=False)
+                if h is None or h.dropna(subset=["Close"]).empty:
+                    continue
+                meta = getattr(t, "history_metadata", None) or {}
+                ftd = meta.get("firstTradeDate")
+                if isinstance(ftd, (int, float)) and ftd > 0:
+                    return datetime.fromtimestamp(ftd, tz=timezone.utc).date(), sym
+                return h.dropna(subset=["Close"]).index[0].date(), sym
+            except Exception as e:  # network, delisted, odd symbol
+                log.debug("first_trade_date %s: %s", sym, e)
+        return None
+
     def currency(self, symbol: str) -> str:
         """Trading currency of a Yahoo symbol (e.g. USD, EUR, GBp)."""
         if symbol not in self._ccy_cache:
