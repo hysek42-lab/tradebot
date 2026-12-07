@@ -46,6 +46,27 @@ class MarketData:
                     log.warning("no daily data for %s", s)
         return {s: self._daily_cache[s] for s in symbols if s in self._daily_cache}
 
+    def history_days(self, symbols: list[str]) -> dict[str, int]:
+        """Number of daily bars over the last 3 months (0 = no history yet). For IPO detection."""
+        if not symbols:
+            return {}
+        out = {s: 0 for s in symbols}
+        try:
+            raw = self.yf.download(symbols, period="3mo", interval="1d", auto_adjust=True,
+                                   group_by="ticker", progress=False, threads=True)
+        except Exception as e:  # noqa: BLE001 - IPO check must never break a cycle
+            log.warning("history check failed: %s", e)
+            return out
+        for s in symbols:
+            try:
+                df = raw[s] if len(symbols) > 1 else raw
+                if isinstance(df.columns, pd.MultiIndex):
+                    df = df.droplevel(0, axis=1)
+                out[s] = int(df["Close"].notna().sum())
+            except KeyError:
+                pass
+        return out
+
     def intraday(self, symbols: list[str]) -> dict[str, pd.DataFrame]:
         """Today's 5-minute bars (index in UTC)."""
         if not symbols:

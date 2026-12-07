@@ -473,8 +473,27 @@ def test_new_listings_are_reported(cfg):
                                   "isin": "US999", "name": "NewCo Inc."}]
     eng, tg = make_engine(cfg, broker, data)
     eng.instruments()
-    assert any("Nové akcie" in m and "NewCo" in m for m in tg.sent)
+    assert any("Nově přidané" in m and "NewCo" in m for m in tg.sent)
     assert eng.state.get("new_listings")[-1]["ticker"] == "NEWCO_US_EQ"
+
+
+def test_fresh_ipo_gets_its_own_alert(cfg):
+    import json as _json, os, time as _t
+    broker, data, entry = breakout_setup(cfg)
+    (cfg["data_dir"] / "instruments.json").write_text(_json.dumps(broker.inst))
+    old = _t.time() - 2 * 86400
+    os.utime(cfg["data_dir"] / "instruments.json", (old, old))
+    broker.inst = broker.inst + [
+        {"ticker": "IPOX_US_EQ", "type": "STOCK", "currencyCode": "USD", "isin": "US1",
+         "name": "Ipox Corp", "shortName": "IPOX"},
+        {"ticker": "OLDY_US_EQ", "type": "STOCK", "currencyCode": "USD", "isin": "US2",
+         "name": "Oldy Inc", "shortName": "OLDY"}]
+    data.history_days = lambda syms: {"IPOX": 3, "OLDY": 62}
+    eng, tg = make_engine(cfg, broker, data)
+    eng.instruments()
+    ipo = [m for m in tg.sent if m.startswith("IPO:")]
+    assert len(ipo) == 1 and "Ipox" in ipo[0] and "Oldy" not in ipo[0]
+    assert any("Nově přidané" in m and "Oldy" in m for m in tg.sent)
 
 
 def test_papertest_buys_gainers_and_exits_at_target_or_stop(cfg):

@@ -75,6 +75,8 @@ zůstává: při poklesu o 50 % z maxima se bot zastaví do tvého `/start`.
 
 Navíc dostaneš zprávu o každém obchodu a denní report ve 22:20.
 
+**IPO upozornění:** jednou denně bot porovná seznam akcií v Trading 212 se včerejškem. Nová americká akcie s historií kratší než ~2 měsíce (`ipo_max_history_days`, výchozí 40 dní) přijde jako samostatná zpráva „IPO: …“. Ostatní nově přidané akcie chodí zvlášť, vypneš je přes `new_listings_all: false`. Bot IPO sám nekupuje.
+
 ## Spuštění přes GitHub Actions (zdarma, bez serveru)
 
 Bot se spouští sám každých 5 minut v pracovní dny během obchodních hodin v USA.

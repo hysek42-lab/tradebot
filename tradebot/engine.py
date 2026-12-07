@@ -59,14 +59,44 @@ class Engine:
         log += [{"ticker": i["ticker"], "name": i.get("name") or i.get("shortName", ""),
                  "ccy": i.get("currencyCode", ""), "ts": time.time()} for i in added]
         self.state.set("new_listings", log[-200:])
-        lines = [f"Nové akcie v Trading 212 ({len(added)}):"]
-        for i in added[:15]:
-            lines.append(f"- {i.get('name') or i.get('shortName', '')} ({i['ticker']}, "
-                         f"{i.get('currencyCode', '')})")
-        if len(added) > 15:
-            lines.append(f"…a dalších {len(added) - 15}")
-        lines.append("Nové v T212 neznamená vždy čerstvé IPO, někdy jen nově přidaná starší firma.")
-        self.tg.send("\n".join(lines))
+
+        ipos, other = self._split_ipos(added)
+        if ipos:
+            lines = [f"IPO: {len(ipos)} nová akcie na burze, už jde koupit v Trading 212:"]
+            for i, days in ipos:
+                age = "první den obchodování" if days == 0 else f"obchoduje se {days} dní"
+                lines.append(f"- {i.get('name') or i.get('shortName', '')} "
+                             f"({i.get('shortName') or i['ticker']}, {i.get('currencyCode', '')}), {age}")
+            lines.append("Bot je sám nekupuje. Čerstvá IPO bývají hodně rozkolísaná.")
+            self.tg.send("\n".join(lines))
+        if other and self.cfg.get("new_listings_all", True):
+            lines = [f"Nově přidané akcie v Trading 212 ({len(other)}), nejsou to IPO:"]
+            for i in other[:15]:
+                lines.append(f"- {i.get('name') or i.get('shortName', '')} ({i['ticker']}, "
+                             f"{i.get('currencyCode', '')})")
+            if len(other) > 15:
+                lines.append(f"…a dalších {len(other) - 15}")
+            self.tg.send("\n".join(lines))
+
+    def _split_ipos(self, added: list) -> tuple[list, list]:
+        """US stocks with under ~2 months of price history count as fresh IPOs."""
+        max_days = int(self.cfg.get("ipo_max_history_days", 40))
+        us = {i["ticker"]: i["ticker"][:-len("_US_EQ")].replace(".", "-")
+              for i in added if i["ticker"].endswith("_US_EQ")}
+        days = {}
+        if us and hasattr(self.data, "history_days"):
+            try:
+                days = self.data.history_days(list(us.values()))
+            except Exception as e:  # noqa: BLE001
+                log.warning("IPO check failed: %s", e)
+        ipos, other = [], []
+        for i in added:
+            sym = us.get(i["ticker"])
+            if sym is not None and sym in days and days[sym] <= max_days:
+                ipos.append((i, days[sym]))
+            else:
+                other.append(i)
+        return ipos, other
 
     # ---------------------------------------------------------------- markets
     def markets(self) -> dict:
