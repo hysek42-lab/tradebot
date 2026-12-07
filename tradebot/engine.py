@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import strategies
-from .papertest import PaperTest, variants as paper_variants
+from .papertest import PaperTest, overview as paper_overview, variants as paper_variants
 from .risk import check_guards, round_down, size_active
 from .t212 import OrderUncertain, T212Error
 
@@ -178,8 +178,9 @@ class Engine:
             elif cmd == "/status":
                 self.tg.send(self.status_text())
             elif cmd in ("/test", "/papir"):
-                self.tg.send("\n\n".join(pt.summary() for pt in paper_variants(self))
-                             or "Testy na papíře jsou vypnuté.")
+                tests = paper_variants(self)
+                self.tg.send("\n\n".join([paper_overview(tests)] + [pt.summary() for pt in tests])
+                             if tests else "Testy na papíře jsou vypnuté.")
 
     # ------------------------------------------------------------------ cycle
     def cycle(self) -> None:
@@ -608,6 +609,9 @@ class Engine:
         lines += [f"- {t['side']} {t['ticker']} {t['quantity']} @ {t['price']:.2f} ({t['reason']})"
                   for t in trades]
         text = "\n".join(lines) + "\n\n" + self.status_text()
-        for pt in paper_variants(self):
+        tests = paper_variants(self)
+        if tests:
+            text += "\n\n" + paper_overview(tests)
+        for pt in tests:
             text += "\n\n" + pt.summary()
         self.tg.send(text)

@@ -8,7 +8,8 @@ Rules (config section `papertest`), decided in advance:
 - Paper-sell at +take_profit_pct (limit), -stop_loss_pct (stop) or before the
   US close. If both levels are touched in the same 5-minute bar, the stop is
   assumed (worst case).
-- Costs per side: spread_pct + fx_pct, applied to every buy and sell.
+- Costs per side: half of the bid/ask spread measured at the paper buy (Yahoo quote)
+  + fx_pct. Without a usable quote, spread_pct is used as the per-side estimate.
 All trades are logged and summarised with /test.
 """
 import logging
@@ -39,10 +40,21 @@ def screen_gainers(p: dict) -> list[dict]:
             out.append({"symbol": r["symbol"], "price": float(r["regularMarketPrice"]),
                         "change_pct": float(r.get("regularMarketChangePercent", 0)) / 100,
                         "volume": float(r.get("regularMarketVolume", 0)),
-                        "day_high": float(r.get("regularMarketDayHigh") or r["regularMarketPrice"])})
+                        "day_high": float(r.get("regularMarketDayHigh") or r["regularMarketPrice"]),
+                        "bid": float(r.get("bid") or 0), "ask": float(r.get("ask") or 0)})
         except (KeyError, TypeError, ValueError):
             continue
     return out
+
+
+def measured_half_spread(g: dict) -> float | None:
+    """Half of the bid/ask spread relative to the mid price, or None if the quote is unusable."""
+    bid, ask = g.get("bid") or 0, g.get("ask") or 0
+    if bid <= 0 or ask < bid:
+        return None
+    mid = (bid + ask) / 2
+    half = (ask - bid) / 2 / mid
+    return half if half < 0.10 else None   # >20 % spread = stale/garbage quote
 
 
 class PaperTest:
@@ -62,8 +74,12 @@ class PaperTest:
     def enabled(self) -> bool:
         return bool(self.p.get("enabled"))
 
-    def _cost(self) -> float:
-        return self.p.get("spread_pct", 0.01) + self.p.get("fx_pct", 0.0015)
+    def _cost(self, spread_side: float | None = None) -> float:
+        """Cost per side. `spread_side` = measured half-spread; None = config estimate."""
+        if spread_side is None:
+            spread_side = self.p.get("spread_pct", 0.01)
+        return spread_side + self.p.get("fx_pct", 0.0015)
+
 
     def _open(self) -> dict:
         return self.e.state.get(f"{self.k}_open", {})
@@ -73,12 +89,12 @@ class PaperTest:
         pos = open_.pop(sym, None)
         if pos is None:              # už prodáno (ochrana proti dvojímu prodeji)
             return
-        c = self._cost()
+        c = self._cost(pos.get("spread"))
         gross = pos["qty"] * (price - pos["entry"])
         net = pos["qty"] * (price * (1 - c) - pos["entry"] * (1 + c))
         trades = self.e.state.get(f"{self.k}_trades", [])
         trades.append({"sym": sym, "entry": pos["entry"], "exit": price, "qty": pos["qty"],
-                       "gross": gross, "net": net, "reason": reason,
+                       "gross": gross, "net": net, "reason": reason, "spread": pos.get("spread"),
                        "opened": pos["ts"], "closed": now})
         self.e.state.set(f"{self.k}_trades", trades[-1000:])
         self.e.state.set(f"{self.k}_open", open_)
@@ -181,11 +197,14 @@ class PaperTest:
             if pb and g["price"] > g.get("day_high", g["price"]) * (1 - pb):
                 continue
             qty = self.p["position_eur"] / g["price"]
-            open_[sym] = {"entry": g["price"], "qty": qty, "ts": now}
+            open_[sym] = {"entry": g["price"], "qty": qty, "ts": now,
+                          "spread": measured_half_spread(g)}
             seen[sym] = today
             if not self.quiet:
+                sp = open_[sym]["spread"]
+                sp_txt = f"spread {2 * sp:.2%}" if sp is not None else "spread neznámý"
                 self.e.tg.send(f"{self.label} koupil by {sym} @ {g['price']:.3f} "
-                               f"(dnes {g['change_pct']:+.0%}), {self.rules()}")
+                               f"(dnes {g['change_pct']:+.0%}, {sp_txt}), {self.rules()}")
         self.e.state.set(f"{self.k}_open", open_)
         self.e.state.set(f"{self.k}_seen", seen)
 
@@ -209,10 +228,19 @@ class PaperTest:
         gross = sum(t["gross"] for t in trades)
         net = sum(t["net"] for t in trades)
         days = len({datetime.fromtimestamp(t["closed"], NY).date() for t in trades}) or 1
+        measured = [t["spread"] for t in trades if t.get("spread") is not None]
+        if measured:
+            sp_line = (f"Spread změřený u {len(measured)} z {len(trades)} obchodů, "
+                       f"průměr {2 * sum(measured) / len(measured):.2%}")
+            if len(measured) < len(trades):
+                sp_line += f", u zbytku odhad {2 * self.p.get('spread_pct', 0.01):.0%}"
+        else:
+            sp_line = f"Spread zatím odhadem {2 * self.p.get('spread_pct', 0.01):.0%} (bez měření)"
         lines = [f"{self.label} {self.p.get('name', 'Malé akcie')}: {self.rules()} (jen na papíře)",
+                 f"{'ZISK' if net >= 0 else 'ZTRÁTA'}: {net:+.2f} € po všech nákladech",
                  f"Obchodů: {len(trades)} za {days} {_days_word(days)}, v zisku po nákladech {len(wins)}",
-                 f"Výsledek před náklady: {gross:+.2f} €",
-                 f"Výsledek po nákladech (spread + konverze): {net:+.2f} €",
+                 f"Před náklady: {gross:+.2f} €, náklady {gross - net:.2f} €",
+                 sp_line,
                  f"Na pozici {self.p.get('position_eur', 0):.0f} €, max {self.p.get('max_positions', 0)} najednou"]
         by_reason = {}
         for t in trades:
@@ -224,6 +252,22 @@ class PaperTest:
         if open_:
             lines.append("Otevřené: " + ", ".join(f"{s} @ {p['entry']:.3f}" for s, p in open_.items()))
         return "\n".join(lines)
+
+
+def net_result(pt) -> float:
+    return sum(t["net"] for t in pt._unique_trades())
+
+
+def overview(tests: list) -> str:
+    """Pořadí variant podle výsledku po nákladech, nejlepší nahoře."""
+    if not tests:
+        return ""
+    ranked = sorted(tests, key=net_result, reverse=True)
+    lines = ["Testy na papíře, výsledek po nákladech:"]
+    for pt in ranked:
+        n = net_result(pt)
+        lines.append(f"{pt.label} {pt.p.get('name', '')}: {'zisk' if n >= 0 else 'ztráta'} {n:+.2f} €")
+    return "\n".join(lines)
 
 
 def _days_word(n: int) -> str:

@@ -629,3 +629,29 @@ def test_papertest_summary_drops_duplicate_trades(cfg):
     eng.state.set("papertest_c_trades", [t] * 20)
     s = PaperTest(eng, lambda p: [], "papertest_c").summary()
     assert "Obchodů: 1 za 1 den" in s and "- posuvný stop: 1×" in s
+
+
+def test_papertest_uses_measured_spread_and_reports_profit(cfg):
+    from tradebot.papertest import PaperTest, measured_half_spread, overview
+    assert measured_half_spread({"bid": 1.98, "ask": 2.02}) == pytest.approx(0.01)
+    assert measured_half_spread({"bid": 0, "ask": 2.0}) is None
+    assert measured_half_spread({"bid": 1.0, "ask": 2.0}) is None      # garbage quote
+    cfg["papertest"] = yaml.safe_load((ROOT / "config.yaml").read_text())["papertest"]
+    broker = FakeBroker()
+    broker.inst += [{"ticker": "TGHT_US_EQ", "type": "STOCK", "currencyCode": "USD", "isin": "X3"}]
+    data = FakeData({}, {"TGHT": 2.0})
+    eng, tg = make_engine(cfg, broker, data)
+    gainers = [{"symbol": "TGHT", "price": 2.0, "change_pct": 0.3, "volume": 5e6,
+                "bid": 1.999, "ask": 2.001}]                              # 0.1 % spread
+    t0 = datetime(2026, 12, 3, 11, 0, tzinfo=NY)
+    pt = PaperTest(eng, screener=lambda p: gainers)
+    pt.run(t0)
+    assert eng.state.get("paper_open")["TGHT"]["spread"] == pytest.approx(0.0005)
+    assert any("spread 0.10%" in m for m in tg.sent)
+    pt._close("TGHT", 2.0, "konec dne", t0.timestamp())
+    t = eng.state.get("paper_trades")[-1]
+    # flat trade costs only half-spread + fx on each side: 300 € × 2 × 0.2 % = 1.20 €
+    assert t["net"] == pytest.approx(-1.2, abs=0.01)
+    s = pt.summary()
+    assert "ZTRÁTA: -1.20 €" in s and "Spread změřený u 1 z 1" in s
+    assert "ztráta -1.20 €" in overview([pt])
