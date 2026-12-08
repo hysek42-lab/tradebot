@@ -81,6 +81,15 @@ class PaperTest:
         return spread_side + self.p.get("fx_pct", 0.0015)
 
 
+    def _eurusd(self) -> float:
+        """USD za 1 EUR, aby pozice za 300 € byla opravdu 300 €."""
+        try:
+            rate = float(self.e.data.fx("EUR", "USD"))
+            return rate if 0.5 < rate < 2.0 else 1.0
+        except Exception as ex:  # noqa: BLE001
+            log.warning("papertest fx failed: %s", ex)
+            return 1.0
+
     def _open(self) -> dict:
         return self.e.state.get(f"{self.k}_open", {})
 
@@ -90,8 +99,9 @@ class PaperTest:
         if pos is None:              # už prodáno (ochrana proti dvojímu prodeji)
             return
         c = self._cost(pos.get("spread"))
-        gross = pos["qty"] * (price - pos["entry"])
-        net = pos["qty"] * (price * (1 - c) - pos["entry"] * (1 + c))
+        fx = pos.get("eurusd", 1.0)          # USD za 1 EUR při nákupu; staré pozice 1.0
+        gross = pos["qty"] * (price - pos["entry"]) / fx
+        net = pos["qty"] * (price * (1 - c) - pos["entry"] * (1 + c)) / fx
         trades = self.e.state.get(f"{self.k}_trades", [])
         trades.append({"sym": sym, "entry": pos["entry"], "exit": price, "qty": pos["qty"],
                        "gross": gross, "net": net, "reason": reason, "spread": pos.get("spread"),
@@ -196,8 +206,9 @@ class PaperTest:
             pb = self.p.get("pullback_pct")
             if pb and g["price"] > g.get("day_high", g["price"]) * (1 - pb):
                 continue
-            qty = self.p["position_eur"] / g["price"]
-            open_[sym] = {"entry": g["price"], "qty": qty, "ts": now,
+            eurusd = self._eurusd()
+            qty = self.p["position_eur"] * eurusd / g["price"]
+            open_[sym] = {"entry": g["price"], "qty": qty, "ts": now, "eurusd": eurusd,
                           "spread": measured_half_spread(g)}
             seen[sym] = today
             if not self.quiet:

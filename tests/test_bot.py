@@ -655,3 +655,21 @@ def test_papertest_uses_measured_spread_and_reports_profit(cfg):
     s = pt.summary()
     assert "ZTRÁTA: -1.20 €" in s and "Spread změřený u 1 z 1" in s
     assert "ztráta -1.20 €" in overview([pt])
+
+
+def test_papertest_position_is_in_eur(cfg):
+    from tradebot.papertest import PaperTest
+    cfg["papertest"] = yaml.safe_load((ROOT / "config.yaml").read_text())["papertest"]
+    broker = FakeBroker()
+    broker.inst += [{"ticker": "EURO_US_EQ", "type": "STOCK", "currencyCode": "USD", "isin": "X4"}]
+    data = FakeData({}, {"EURO": 2.0})
+    data.fx = lambda a, b: 1.10                      # 1 EUR = 1.10 USD
+    eng, tg = make_engine(cfg, broker, data)
+    t0 = datetime(2026, 12, 3, 11, 0, tzinfo=NY)
+    pt = PaperTest(eng, screener=lambda p: [{"symbol": "EURO", "price": 2.0, "change_pct": 0.3,
+                                            "volume": 5e6, "bid": 1.999, "ask": 2.001}])
+    pt.run(t0)
+    pos = eng.state.get("paper_open")["EURO"]
+    assert pos["qty"] == pytest.approx(165.0)        # 300 € = 330 USD = 165 ks po 2 USD
+    pt._close("EURO", 2.2, "cíl", t0.timestamp())    # +10 %
+    assert eng.state.get("paper_trades")[-1]["gross"] == pytest.approx(30.0)   # 10 % z 300 €

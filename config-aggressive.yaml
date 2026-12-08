@@ -205,3 +205,21 @@ papertest_f:
   stop_loss_pct: 0.05
   spread_pct: 0.01
   fx_pct: 0.0015
+
+# Varianta G: pravidla jako B (cíl +12 %), ale dražší a likvidnější akcie,
+# u kterých bývá spread kolem 0,1–0,3 % místo ~2 %.
+papertest_g:
+  enabled: true
+  label: "[TEST G]"
+  name: "Likvidní akcie"
+  quiet: true
+  min_price: 5
+  max_price: 50
+  min_gain_pct: 0.10
+  min_volume: 2000000
+  max_positions: 3
+  position_eur: 300
+  take_profit_pct: 0.12
+  stop_loss_pct: 0.05
+  spread_pct: 0.0015         # odhad na každou stranu, jen když chybí změřený spread
+  fx_pct: 0.0015
