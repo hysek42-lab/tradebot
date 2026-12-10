@@ -57,16 +57,28 @@ def measured_half_spread(g: dict) -> float | None:
     return half if half < 0.10 else None   # >20 % spread = stale/garbage quote
 
 
+def fetch_quote(symbol: str) -> dict:
+    """Bid/ask from Yahoo for one symbol (used when the screener has no quote)."""
+    import yfinance as yf
+    info = yf.Ticker(symbol).info or {}
+    return {"bid": float(info.get("bid") or 0), "ask": float(info.get("ask") or 0)}
+
+
+def _pct(x: float) -> str:
+    return f"{x:.0%}" if x >= 0.01 else f"{x:.1%}"
+
+
 class PaperTest:
     """One paper-test variant. `section` picks the config block, which also
     prefixes its stored state, so several variants can run side by side."""
 
-    def __init__(self, engine, screener=screen_gainers, section="papertest"):
+    def __init__(self, engine, screener=screen_gainers, section="papertest", quote=None):
         self.e = engine
         self.section = section
         self.p = engine.cfg.get(section) or {}
         self.screener = screener
-        self.k = "paper" if section == "papertest" else section
+        self.quote = quote            # fallback for bid/ask; None = no extra request
+        self.k = self.p.get("state_key") or ("paper" if section == "papertest" else section)
         self.label = self.p.get("label", "[TEST]")
         self.quiet = bool(self.p.get("quiet"))
 
@@ -199,7 +211,14 @@ class PaperTest:
             if len(open_) >= self.p["max_positions"]:
                 break
             sym = g["symbol"]
-            if sym in open_ or sym in seen or not self.e.ticker_for(sym, "us"):
+            if sym in open_ or sym in seen:
+                continue
+            # vlastní filtr varianty (výsledky hledání můžou být sdílené)
+            if not (self.p["min_price"] <= g["price"] <= self.p["max_price"]
+                    and g["change_pct"] >= self.p["min_gain_pct"]
+                    and g.get("volume", 0) >= self.p["min_volume"]):
+                continue
+            if not self.e.ticker_for(sym, "us"):
                 continue
             if self.p.get("max_gain_pct") and g["change_pct"] > self.p["max_gain_pct"]:
                 continue
@@ -208,8 +227,14 @@ class PaperTest:
                 continue
             eurusd = self._eurusd()
             qty = self.p["position_eur"] * eurusd / g["price"]
+            spread = measured_half_spread(g)
+            if spread is None and self.quote:
+                try:
+                    spread = measured_half_spread(self.quote(sym))
+                except Exception as ex:  # noqa: BLE001
+                    log.warning("quote %s failed: %s", sym, ex)
             open_[sym] = {"entry": g["price"], "qty": qty, "ts": now, "eurusd": eurusd,
-                          "spread": measured_half_spread(g)}
+                          "spread": spread}
             seen[sym] = today
             if not self.quiet:
                 sp = open_[sym]["spread"]
@@ -244,9 +269,9 @@ class PaperTest:
             sp_line = (f"Spread změřený u {len(measured)} z {len(trades)} obchodů, "
                        f"průměr {2 * sum(measured) / len(measured):.2%}")
             if len(measured) < len(trades):
-                sp_line += f", u zbytku odhad {2 * self.p.get('spread_pct', 0.01):.0%}"
+                sp_line += f", u zbytku odhad {_pct(2 * self.p.get('spread_pct', 0.01))}"
         else:
-            sp_line = f"Spread zatím odhadem {2 * self.p.get('spread_pct', 0.01):.0%} (bez měření)"
+            sp_line = f"Spread zatím odhadem {_pct(2 * self.p.get('spread_pct', 0.01))} (bez měření)"
         lines = [f"{self.label} {self.p.get('name', 'Malé akcie')}: {self.rules()} (jen na papíře)",
                  f"{'ZISK' if net >= 0 else 'ZTRÁTA'}: {net:+.2f} € po všech nákladech",
                  f"Obchodů: {len(trades)} za {days} {_days_word(days)}, v zisku po nákladech {len(wins)}",
@@ -285,7 +310,7 @@ def _days_word(n: int) -> str:
     return "den" if n == 1 else "dny" if 2 <= n <= 4 else "dní"
 
 
-def variants(engine, screener=screen_gainers) -> list:
+def variants(engine, screener=screen_gainers, quote=None) -> list:
     """All configured paper-test variants (papertest, papertest_b, …)."""
-    return [PaperTest(engine, screener, k) for k in sorted(engine.cfg)
+    return [PaperTest(engine, screener, k, quote) for k in sorted(engine.cfg)
             if k.startswith("papertest") and (engine.cfg.get(k) or {}).get("enabled")]

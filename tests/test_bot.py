@@ -673,3 +673,20 @@ def test_papertest_position_is_in_eur(cfg):
     assert pos["qty"] == pytest.approx(165.0)        # 300 € = 330 USD = 165 ks po 2 USD
     pt._close("EURO", 2.2, "cíl", t0.timestamp())    # +10 %
     assert eng.state.get("paper_trades")[-1]["gross"] == pytest.approx(30.0)   # 10 % z 300 €
+
+
+def test_variant_ignores_stocks_outside_its_band_and_fetches_quote(cfg):
+    from tradebot.papertest import PaperTest
+    cfg["papertest_g"] = yaml.safe_load((ROOT / "config.yaml").read_text())["papertest_g"]
+    broker = FakeBroker()
+    broker.inst += [{"ticker": "PENY_US_EQ", "type": "STOCK", "currencyCode": "USD", "isin": "X5"},
+                    {"ticker": "BIGG_US_EQ", "type": "STOCK", "currencyCode": "USD", "isin": "X6"}]
+    eng, tg = make_engine(cfg, broker, FakeData({}, {}))
+    shared = [{"symbol": "PENY", "price": 2.0, "change_pct": 0.3, "volume": 5e6},
+              {"symbol": "BIGG", "price": 20.0, "change_pct": 0.15, "volume": 3e6}]
+    pt = PaperTest(eng, screener=lambda p: shared, section="papertest_g",
+                   quote=lambda s: {"bid": 19.98, "ask": 20.02})
+    pt.run(datetime(2026, 12, 3, 11, 0, tzinfo=NY))
+    opened = eng.state.get("papertest_g2_open")
+    assert set(opened) == {"BIGG"}                       # penny stock filtered out
+    assert opened["BIGG"]["spread"] == pytest.approx(0.001)

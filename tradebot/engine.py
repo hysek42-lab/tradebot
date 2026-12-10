@@ -215,11 +215,14 @@ class Engine:
             cache = {}
 
             def screener(p, _c=cache):
-                if "r" not in _c:
+                # one call per distinct filter set (G has its own price band)
+                key = (p["min_price"], p["max_price"], p["min_gain_pct"], p["min_volume"])
+                if key not in _c:
                     from .papertest import screen_gainers
-                    _c["r"] = screen_gainers(p)
-                return _c["r"]
-            for pt in paper_variants(self, screener):
+                    _c[key] = screen_gainers(p)
+                return _c[key]
+            from .papertest import fetch_quote
+            for pt in paper_variants(self, screener, fetch_quote):
                 try:
                     pt.run(self._now())
                 except Exception as e:

@@ -213,6 +213,7 @@ papertest_g:
   label: "[TEST G]"
   name: "Likvidní akcie"
   quiet: true
+  state_key: papertest_g2    # nový start: první den G omylem bral akcie za 1–5 USD
   min_price: 5
   max_price: 50
   min_gain_pct: 0.10
