@@ -17,6 +17,15 @@ NY = ZoneInfo("America/New_York")
 ROOT = Path(__file__).resolve().parent.parent
 
 
+
+def _paper_cfg():
+    """config.yaml with every paper-test variant switched on (some are off in production)."""
+    c = yaml.safe_load((ROOT / "config.yaml").read_text())
+    for k in c:
+        if k.startswith("papertest"):
+            c[k]["enabled"] = True
+    return c
+
 @pytest.fixture
 def cfg(tmp_path):
     c = yaml.safe_load((ROOT / "config.yaml").read_text())
@@ -498,7 +507,7 @@ def test_fresh_ipo_gets_its_own_alert(cfg):
 
 def test_papertest_buys_gainers_and_exits_at_target_or_stop(cfg):
     from tradebot.papertest import PaperTest
-    cfg["papertest"] = yaml.safe_load((ROOT / "config.yaml").read_text())["papertest"]
+    cfg["papertest"] = _paper_cfg()["papertest"]
     broker = FakeBroker()
     broker.inst += [{"ticker": "PENY_US_EQ", "type": "STOCK", "currencyCode": "USD", "isin": "X1"},
                     {"ticker": "DUD_US_EQ", "type": "STOCK", "currencyCode": "USD", "isin": "X2"}]
@@ -539,7 +548,7 @@ def test_papertest_buys_gainers_and_exits_at_target_or_stop(cfg):
 
 def test_papertest_variants_are_independent(cfg):
     from tradebot.papertest import variants
-    full = yaml.safe_load((ROOT / "config.yaml").read_text())
+    full = _paper_cfg()
     cfg["papertest"], cfg["papertest_b"] = full["papertest"], full["papertest_b"]
     broker = FakeBroker()
     broker.inst.append({"ticker": "PENY_US_EQ", "type": "STOCK", "currencyCode": "USD", "isin": "X1"})
@@ -564,7 +573,7 @@ def test_papertest_variants_are_independent(cfg):
 
 def test_papertest_trailing_pullback_window_and_maxgain(cfg):
     from tradebot.papertest import PaperTest
-    full = yaml.safe_load((ROOT / "config.yaml").read_text())
+    full = _paper_cfg()
     for k in ("papertest_c", "papertest_d", "papertest_e", "papertest_f"):
         cfg[k] = full[k]
     broker = FakeBroker()
@@ -598,7 +607,7 @@ def test_papertest_trailing_pullback_window_and_maxgain(cfg):
 def test_papertest_trailing_sold_position_is_not_resurrected(cfg):
     """Regrese: prodaná pozice se nesmí vrátit mezi otevřené a prodávat se dokola."""
     from tradebot.papertest import PaperTest
-    cfg["papertest_c"] = yaml.safe_load((ROOT / "config.yaml").read_text())["papertest_c"]
+    cfg["papertest_c"] = _paper_cfg()["papertest_c"]
     broker = FakeBroker()
     data = FakeData({}, {})
     eng, tg = make_engine(cfg, broker, data)
@@ -622,7 +631,7 @@ def test_papertest_trailing_sold_position_is_not_resurrected(cfg):
 
 def test_papertest_summary_drops_duplicate_trades(cfg):
     from tradebot.papertest import PaperTest
-    cfg["papertest_c"] = yaml.safe_load((ROOT / "config.yaml").read_text())["papertest_c"]
+    cfg["papertest_c"] = _paper_cfg()["papertest_c"]
     eng, tg = make_engine(cfg, FakeBroker(), FakeData({}, {}))
     t = {"sym": "X", "entry": 4.0, "exit": 3.9, "qty": 75, "gross": -7.5, "net": -9.0,
          "reason": "posuvný stop (vrchol 4.285)", "opened": 100, "closed": 1.8e9}
@@ -636,7 +645,7 @@ def test_papertest_uses_measured_spread_and_reports_profit(cfg):
     assert measured_half_spread({"bid": 1.98, "ask": 2.02}) == pytest.approx(0.01)
     assert measured_half_spread({"bid": 0, "ask": 2.0}) is None
     assert measured_half_spread({"bid": 1.0, "ask": 2.0}) is None      # garbage quote
-    cfg["papertest"] = yaml.safe_load((ROOT / "config.yaml").read_text())["papertest"]
+    cfg["papertest"] = _paper_cfg()["papertest"]
     broker = FakeBroker()
     broker.inst += [{"ticker": "TGHT_US_EQ", "type": "STOCK", "currencyCode": "USD", "isin": "X3"}]
     data = FakeData({}, {"TGHT": 2.0})
@@ -659,7 +668,7 @@ def test_papertest_uses_measured_spread_and_reports_profit(cfg):
 
 def test_papertest_position_is_in_eur(cfg):
     from tradebot.papertest import PaperTest
-    cfg["papertest"] = yaml.safe_load((ROOT / "config.yaml").read_text())["papertest"]
+    cfg["papertest"] = _paper_cfg()["papertest"]
     broker = FakeBroker()
     broker.inst += [{"ticker": "EURO_US_EQ", "type": "STOCK", "currencyCode": "USD", "isin": "X4"}]
     data = FakeData({}, {"EURO": 2.0})
@@ -677,7 +686,7 @@ def test_papertest_position_is_in_eur(cfg):
 
 def test_variant_ignores_stocks_outside_its_band_and_fetches_quote(cfg):
     from tradebot.papertest import PaperTest
-    cfg["papertest_g"] = yaml.safe_load((ROOT / "config.yaml").read_text())["papertest_g"]
+    cfg["papertest_g"] = _paper_cfg()["papertest_g"]
     broker = FakeBroker()
     broker.inst += [{"ticker": "PENY_US_EQ", "type": "STOCK", "currencyCode": "USD", "isin": "X5"},
                     {"ticker": "BIGG_US_EQ", "type": "STOCK", "currencyCode": "USD", "isin": "X6"}]
@@ -690,3 +699,16 @@ def test_variant_ignores_stocks_outside_its_band_and_fetches_quote(cfg):
     opened = eng.state.get("papertest_g2_open")
     assert set(opened) == {"BIGG"}                       # penny stock filtered out
     assert opened["BIGG"]["spread"] == pytest.approx(0.001)
+
+
+def test_spread_over_cap_falls_back_to_estimate(cfg):
+    from tradebot.papertest import PaperTest
+    cfg["papertest_g"] = _paper_cfg()["papertest_g"]
+    broker = FakeBroker()
+    broker.inst += [{"ticker": "WIDE_US_EQ", "type": "STOCK", "currencyCode": "USD", "isin": "X7"}]
+    eng, tg = make_engine(cfg, broker, FakeData({}, {}))
+    pt = PaperTest(eng, screener=lambda p: [{"symbol": "WIDE", "price": 20.0, "change_pct": 0.15,
+                                            "volume": 3e6, "bid": 19.4, "ask": 20.6}],  # 6 %
+                   section="papertest_g")
+    pt.run(datetime(2026, 12, 3, 11, 0, tzinfo=NY))
+    assert eng.state.get("papertest_g2_open")["WIDE"]["spread"] is None

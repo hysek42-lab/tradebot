@@ -105,7 +105,7 @@ report_time: "22:20"
 # Test malých akcií jen na papíře (žádné skutečné ani demo příkazy).
 # Pravidla stanovená předem, souhrn kdykoli příkazem /test.
 papertest:
-  enabled: true
+  enabled: false      # vypnuto 11. 12.: penny akcie nevydělají na spread
   label: "[TEST]"
   name: "Původní"
   min_price: 1               # cena akcie v USD
@@ -122,7 +122,7 @@ papertest:
 # Varianta B: stejné nákupy, jen cíl +12 %. Bez zpráv o jednotlivých obchodech,
 # výsledek v /test a v denním reportu.
 papertest_b:
-  enabled: true
+  enabled: false      # vypnuto 11. 12.: penny akcie nevydělají na spread
   label: "[TEST B]"
   name: "Cíl +12 %"
   quiet: true
@@ -139,7 +139,7 @@ papertest_b:
 
 # Varianty C–F: každá mění jen jednu věc oproti původnímu testu.
 papertest_c:
-  enabled: true
+  enabled: false      # vypnuto 11. 12.: penny akcie nevydělají na spread
   label: "[TEST C]"
   name: "Nechat vítěze běžet"
   quiet: true
@@ -156,7 +156,7 @@ papertest_c:
   fx_pct: 0.0015
 
 papertest_d:
-  enabled: true
+  enabled: false      # vypnuto 11. 12.: penny akcie nevydělají na spread
   label: "[TEST D]"
   name: "Nákup po stažení"
   quiet: true
@@ -173,7 +173,7 @@ papertest_d:
   fx_pct: 0.0015
 
 papertest_e:
-  enabled: true
+  enabled: false      # vypnuto 11. 12.: penny akcie nevydělají na spread
   label: "[TEST E]"
   name: "Jen první dvě hodiny"
   quiet: true
@@ -190,7 +190,7 @@ papertest_e:
   fx_pct: 0.0015
 
 papertest_f:
-  enabled: true
+  enabled: false      # vypnuto 11. 12.: penny akcie nevydělají na spread
   label: "[TEST F]"
   name: "Bez extrémů"
   quiet: true
@@ -213,7 +213,8 @@ papertest_g:
   label: "[TEST G]"
   name: "Likvidní akcie"
   quiet: true
-  state_key: papertest_g2    # nový start: první den G omylem bral akcie za 1–5 USD
+  state_key: papertest_g2
+  max_spread_pct: 0.02       # změřený spread nad 2 % ber jako chybu Yahoo    # nový start: první den G omylem bral akcie za 1–5 USD
   min_price: 5
   max_price: 50
   min_gain_pct: 0.10

@@ -233,6 +233,10 @@ class PaperTest:
                     spread = measured_half_spread(self.quote(sym))
                 except Exception as ex:  # noqa: BLE001
                     log.warning("quote %s failed: %s", sym, ex)
+            cap = self.p.get("max_spread_pct")
+            if spread is not None and cap and 2 * spread > cap:
+                log.info("%s spread %.2f%% over cap, using estimate", sym, 200 * spread)
+                spread = None
             open_[sym] = {"entry": g["price"], "qty": qty, "ts": now, "eurusd": eurusd,
                           "spread": spread}
             seen[sym] = today
