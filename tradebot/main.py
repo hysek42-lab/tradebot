@@ -38,11 +38,19 @@ def main() -> None:
             engine.cycle()
         except Exception as e:
             log.error("cycle failed: %s\n%s", e, traceback.format_exc())
+            fails = engine.state.get("fail_streak", 0) + 1
+            engine.state.set("fail_streak", fails)
+            # broker outages (5xx) are usually short: alert only if they last ~15 min
+            transient = getattr(e, "status", 0) >= 500
             last = engine.state.get("last_error_ts", 0)
-            if time.time() - last > 1800:
-                engine.tg.send(f"Chyba v cyklu: {e}")
+            if (not transient or fails >= 3) and time.time() - last > 1800:
+                note = f" (už {fails}× po sobě)" if transient else ""
+                engine.tg.send(f"Chyba v cyklu{note}: {e}")
                 engine.state.set("last_error_ts", time.time())
             raise
+        if engine.state.get("fail_streak", 0) >= 3:
+            engine.tg.send("Bot zase běží, spojení s Trading 212 je obnovené.")
+        engine.state.set("fail_streak", 0)
         return
 
     engine.tg.send(f"Bot spuštěn ({cfg['environment']}{', dry run' if cfg.get('dry_run') else ''}).")

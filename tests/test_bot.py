@@ -712,3 +712,24 @@ def test_spread_over_cap_falls_back_to_estimate(cfg):
                    section="papertest_g")
     pt.run(datetime(2026, 12, 3, 11, 0, tzinfo=NY))
     assert eng.state.get("papertest_g2_open")["WIDE"]["spread"] is None
+
+
+def test_t212_retries_server_errors_on_reads_only(monkeypatch):
+    from tradebot import t212
+    monkeypatch.setattr(t212.time, "sleep", lambda s: None)
+    c = t212.T212Client("demo", "k", "s")
+
+    class R:
+        def __init__(self, code):
+            self.status_code, self.headers, self.text = code, {}, "bad gateway"
+            self.content = b"{}"
+
+        def json(self):
+            return {"ok": 1}
+
+    codes = iter([502, 502, 200])
+    monkeypatch.setattr(c.s, "request", lambda *a, **k: R(next(codes)))
+    assert c._request("GET", "/equity/account/summary") == {"ok": 1}
+    monkeypatch.setattr(c.s, "request", lambda *a, **k: R(502))
+    with pytest.raises(t212.T212Error):
+        c._request("POST", "/equity/orders/market", json={})      # orders never retried

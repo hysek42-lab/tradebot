@@ -84,6 +84,11 @@ class T212Client:
                 log.info("rate limited on %s, waiting %.0fs", path, wait)
                 time.sleep(min(wait, 60))
                 continue
+            if r.status_code in (500, 502, 503, 504) and not is_order and attempt < 3:
+                # broker-side hiccup (often maintenance); safe to repeat a read
+                log.warning("HTTP %s on %s %s, retrying", r.status_code, method, path)
+                time.sleep(3 * (attempt + 1))
+                continue
             if r.status_code == 408 and is_order:
                 raise OrderUncertain(f"{method} {path}: broker timed out")
             if r.status_code >= 400:
@@ -94,7 +99,7 @@ class T212Client:
                                 f"{method} {path} ({self.base.split('//')[1].split('.')[0]}) "
                                 f"{hint} {r.text[:200]}".strip())
             return r.json() if r.content else None
-        raise T212Error(429, f"gave up on {method} {path} after retries")
+        raise T212Error(503, f"gave up on {method} {path} after retries")
 
     # --- account & data -------------------------------------------------
     def summary(self) -> dict:
